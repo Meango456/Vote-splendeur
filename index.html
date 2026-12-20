@@ -2580,7 +2580,24 @@ function qrSvg(text) {
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + m},${r + m}h1v1h-1z`
   return `<svg viewBox="0 0 ${n + 2 * m} ${n + 2 * m}" shape-rendering="crispEdges" role="img" aria-label="Code QR"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`
 }
-const voteLink = (key) => location.href.split('#')[0] + '#/vote/' + key
+const voteLink = (key, token) => location.href.split('#')[0] + '#/vote/' + key + '/' + token
+
+// Identifiant propre à ce téléphone (sert à réserver le lien du scan)
+let memDevice = ''
+function deviceId() {
+  try {
+    let d = localStorage.getItem('sv_dev')
+    if (!d || d.length < 16) {
+      d = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+      localStorage.setItem('sv_dev', d)
+    }
+    return d
+  } catch (e) {
+    if (!memDevice) memDevice = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+    return memDevice
+  }
+}
+let currentToken = ''
 
 /* ───────── Accès aux données ───────── */
 async function getCategories() {
@@ -2598,14 +2615,16 @@ async function getNominees(key) {
    ÉCRAN DE VOTE : le logo seul, ou le code QR de la catégorie ouverte
    ════════════════════════════════════════════════════════════ */
 let screenKey = null
+let screenToken = ''
+let screenTokenAt = 0
 let timer = null
 
-function drawScreen(cat) {
+function drawScreen(cat, token = '') {
   app.innerHTML = cat
     ? `<div class="screen">
         <img class="logo" src="${LOGO}" alt="Splendeur Awards 2026" />
         <h1 class="gold-text${isLong(cat.title) ? ' long' : ''}">${esc(cat.title)}</h1>
-        <a class="qr-link" href="#/vote/${esc(cat.key)}" aria-label="Code QR : ${esc(cat.title)}">${qrSvg(voteLink(cat.key))}</a>
+        <div class="qr-link" aria-label="Code QR : ${esc(cat.title)}">${token ? qrSvg(voteLink(cat.key, token)) : ''}</div>
         <p class="scan">SCANNE POUR VOTER</p>
       </div>`
     : `<div class="screen"><img class="logo" src="${LOGO}" alt="Splendeur Awards 2026" /></div>`
@@ -2617,9 +2636,21 @@ async function refreshScreen() {
     const cats = await getCategories()
     const open = cats.find((c) => c.status === 'ouvert')
     const k = open ? open.key : ''
-    if (k !== screenKey) {
-      screenKey = k
-      drawScreen(open)
+    if (!k) {
+      if (screenKey !== '') { screenKey = ''; screenToken = ''; drawScreen(null) }
+      return
+    }
+    // Un nouveau code QR dès que le précédent a été scanné (ou après 45 s)
+    let fresh = k !== screenKey || !screenToken || Date.now() - screenTokenAt > 45000
+    if (!fresh) {
+      const { data } = await sb.rpc('ticket_status', { p_token: screenToken })
+      fresh = data !== 'free'
+    }
+    if (fresh) {
+      const { data: t, error } = await sb.rpc('new_ticket', { p_category: k })
+      if (error || !t) return
+      screenKey = k; screenToken = t; screenTokenAt = Date.now()
+      drawScreen(open, t)
     }
   } catch (e) {
     if (screenKey === null) { screenKey = ''; drawScreen(null) }
@@ -2628,9 +2659,10 @@ async function refreshScreen() {
 
 function startScreen() {
   screenKey = null
+  screenToken = ''
   drawScreen(null)
   refreshScreen()
-  timer = setInterval(refreshScreen, 4000)
+  timer = setInterval(refreshScreen, 2000)
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -2652,10 +2684,11 @@ function message(title, text, kicker = 'SPLENDEUR AWARDS 2026', retry = false) {
   app.insertAdjacentHTML('beforeend', footer())
 }
 
-async function showVote(key) {
+async function showVote(key, token) {
   if (!sb) return message('Vote', ['Connexion impossible', 'Vérifie ton réseau et réessaie.'], 'SPLENDEUR AWARDS 2026', true)
   app.innerHTML = `<div class="vote-page short"><img class="logo" src="${LOGO}" alt="" /><p class="hint">Chargement…</p></div>`
   let cat, list = []
+  currentToken = token || ''
   try {
     const { data, error } = await sb.from('categories').select('key,title,free,status').eq('key', key).maybeSingle()
     if (error) throw error
@@ -2667,6 +2700,16 @@ async function showVote(key) {
   if (!cat) return message('Vote', ['Catégorie introuvable', "Scanne de nouveau le code QR affiché dans la salle."])
   if (cat.status === 'ferme') return message(cat.title, ["Le vote n'est pas encore ouvert", "Reste dans la salle, l'ouverture de cette catégorie sera annoncée."])
   if (cat.status === 'clos') return message(cat.title, ['Les votes sont clos', 'Merci à tous pour votre participation.'])
+  // Lien à usage unique : le premier téléphone qui l'ouvre le réserve
+  try {
+    const { data: r, error } = await sb.rpc('claim_ticket', { p_token: currentToken, p_device: deviceId() })
+    if (error) throw error
+    if (r === 'used') return message(cat.title, ['Ton vote est déjà enregistré', 'Merci pour ta participation !'])
+    if (r === 'taken') return message(cat.title, ['Ce lien est déjà utilisé', 'Chaque code QR ne sert qu\'à la personne qui l\'a scanné. Scanne le code affiché dans la salle.'])
+    if (r !== 'ok') return message(cat.title, ['Ce lien a expiré', 'Scanne de nouveau le code QR affiché dans la salle.'])
+  } catch (e) {
+    return message('Vote', ['Connexion impossible', 'Vérifie ton réseau et réessaie.'], 'SPLENDEUR AWARDS 2026', true)
+  }
   cat.free ? renderFree(cat) : renderNominees(cat, list)
 }
 
@@ -2677,9 +2720,13 @@ const ERRORS = {
   bad_name: 'Écris le nom de la personne (3 lettres minimum).',
   bad_nominee: 'Ce nominé n\'existe plus. Recharge la page.',
   unknown: 'Catégorie introuvable.',
+  taken: 'Ce lien est réservé à un autre téléphone. Scanne le code affiché dans la salle.',
+  used: 'Ton vote est déjà enregistré. Merci !',
+  expired: 'Ce lien a expiré. Scanne de nouveau le code affiché dans la salle.',
+  invalid: 'Ce lien n\'est pas valide. Scanne le code affiché dans la salle.',
 }
 async function sendVote(key, phone, nominee, name) {
-  const { data, error } = await sb.rpc('cast_vote', { p_category: key, p_phone: phone, p_nominee: nominee || null, p_name: name || null })
+  const { data, error } = await sb.rpc('cast_vote', { p_category: key, p_phone: phone, p_nominee: nominee || null, p_name: name || null, p_token: currentToken, p_device: deviceId() })
   if (error) throw error
   return data
 }
@@ -2800,9 +2847,9 @@ function showThanks(cat, name) {
 /* ───────── Navigation ───────── */
 function route() {
   clearInterval(timer)
-  const m = location.hash.match(/^#\/vote\/([a-z_]+)/)
+  const m = location.hash.match(/^#\/vote\/([a-z_]+)(?:\/([a-f0-9]+))?/)
   window.scrollTo(0, 0)
-  if (m) showVote(m[1])
+  if (m) showVote(m[1], m[2])
   else startScreen()
 }
 window.addEventListener('hashchange', route)
