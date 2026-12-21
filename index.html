@@ -2688,7 +2688,7 @@ function startScreen() {
   screenToken = ''
   drawScreen(null)
   refreshScreen()
-  timer = setInterval(refreshScreen, 2000)
+  timer = setInterval(refreshScreen, 1000)
   clearInterval(timer2)
   timer2 = setInterval(tickScreen, 500)
 }
@@ -2762,11 +2762,11 @@ async function sendVote(key, phone, nominee, name) {
 }
 
 /* Minuteur : 2 minutes pour voter après le scan */
-let cdTimer = null
-function stopCountdown() { clearInterval(cdTimer); document.getElementById('cd')?.remove() }
+let cdTimer = null, cdTimer2 = null
+function stopCountdown() { clearInterval(cdTimer); clearInterval(cdTimer2); document.getElementById('cd')?.remove() }
 function startCountdown(secs, title) {
   stopCountdown()
-  const end = Date.now() + secs * 1000
+  let end = Date.now() + secs * 1000
   const pill = document.createElement('div')
   pill.id = 'cd'
   pill.setAttribute('role', 'timer')
@@ -2782,6 +2782,19 @@ function startCountdown(secs, title) {
   }
   tick()
   cdTimer = setInterval(tick, 500)
+  // Resynchronisation avec le serveur (temps réel restant, arrêt par l'admin)
+  const key = (location.hash.match(/^#\/vote\/([a-z_]+)/) || [])[1]
+  let syncing = false
+  const sync = async () => {
+    if (syncing || !key || !document.getElementById('cd')) return
+    syncing = true
+    try {
+      const { data } = await sb.rpc('seconds_left', { p_category: key })
+      if (typeof data === 'number' && document.getElementById('cd')) { end = Date.now() + data * 1000; tick() }
+    } catch (e) {}
+    syncing = false
+  }
+  cdTimer2 = setInterval(sync, 4000)
 }
 
 function renderNominees(cat, list) {
