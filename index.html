@@ -224,7 +224,10 @@ button { cursor: pointer; }
   .screen { gap: 3vh; }
   .screen .logo { width: min(26vh, 300px); }
   .screen h1 { font-size: min(7vh, 4.2rem); }
-  .screen .qr-link { width: min(44vh, 420px); }
+  .screen .qr-link { width: min(46vh, 480px); }
+  .screen .scan { font-size: min(2.6vh, 1.7rem); }
+  .screen .scan.closed { font-size: min(4vh, 2.4rem); margin-top: 2vh; }
+  .screen .scan-time { font-size: min(4.2vh, 2.6rem); margin-top: 0.5vh; }
 }
 @keyframes rise { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
 @keyframes pop { from { opacity: 0; transform: scale(0.5) rotate(-12deg); } to { opacity: 1; transform: none; } }
@@ -2629,7 +2632,10 @@ let screenEnd = 0
 const mmss = (left) => Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
 function tickScreen() {
   const el = document.getElementById('scr-time')
-  if (el) el.textContent = 'Temps restant ' + mmss(Math.max(0, Math.round((screenEnd - Date.now()) / 1000)))
+  if (!el) return
+  const left = Math.max(0, Math.round((screenEnd - Date.now()) / 1000))
+  el.textContent = 'Temps restant ' + mmss(left)
+  el.style.color = left <= 20 ? '#ff9a8a' : ''
 }
 
 function drawScreen(cat, token = '', closed = false) {
