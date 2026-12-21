@@ -232,6 +232,11 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
 }
+#screen-extra{}
+.scan.closed{font-size:1.1rem;line-height:1.5;margin-top:22px}
+.scan-time{margin:10px 0 0;color:#f3d98b;font-weight:600;font-size:.95rem}
+#cd{position:fixed;top:10px;right:10px;z-index:50;background:#1b120a;border:1px solid #c9a24a;color:#f3d98b;font:600 .78rem Montserrat,sans-serif;padding:6px 12px;border-radius:999px}
+#cd.low{border-color:#e0705f;color:#ff9a8a}
 </style>
 </head>
 <body>
@@ -2601,7 +2606,7 @@ let currentToken = ''
 
 /* ───────── Accès aux données ───────── */
 async function getCategories() {
-  const { data, error } = await sb.from('categories').select('key,title,free,status,position').order('position')
+  const { data, error } = await sb.from('categories').select('key,title,free,status,position,opened_at,auto_closed').order('position')
   if (error) throw error
   return data
 }
@@ -2616,40 +2621,61 @@ async function getNominees(key) {
    ════════════════════════════════════════════════════════════ */
 let screenKey = null
 let screenToken = ''
+let timer2 = null
 let screenTokenAt = 0
 let timer = null
 
-function drawScreen(cat, token = '') {
-  app.innerHTML = cat
+let screenEnd = 0
+const mmss = (left) => Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
+function tickScreen() {
+  const el = document.getElementById('scr-time')
+  if (el) el.textContent = 'Temps restant ' + mmss(Math.max(0, Math.round((screenEnd - Date.now()) / 1000)))
+}
+
+function drawScreen(cat, token = '', closed = false) {
+  app.innerHTML = closed
+    ? `<div class="screen">
+        <img class="logo" src="${LOGO}" alt="Splendeur Awards 2026" />
+        <h1 class="gold-text${isLong(cat.title) ? ' long' : ''}">${esc(cat.title)}</h1>
+        <p class="scan closed">LES VOTES DE CETTE CATÉGORIE SONT CLOS</p>
+      </div>`
+    : cat
     ? `<div class="screen">
         <img class="logo" src="${LOGO}" alt="Splendeur Awards 2026" />
         <h1 class="gold-text${isLong(cat.title) ? ' long' : ''}">${esc(cat.title)}</h1>
         <div class="qr-link" aria-label="Code QR : ${esc(cat.title)}">${token ? qrSvg(voteLink(cat.key, token)) : ''}</div>
         <p class="scan">SCANNE POUR VOTER</p>
+        <p class="scan-time" id="scr-time"></p>
       </div>`
     : `<div class="screen"><img class="logo" src="${LOGO}" alt="Splendeur Awards 2026" /></div>`
+  tickScreen()
 }
 
 async function refreshScreen() {
   if (!sb || (location.hash && location.hash !== '#/')) return
   try {
+    await sb.rpc('close_expired')
     const cats = await getCategories()
     const open = cats.find((c) => c.status === 'ouvert')
-    const k = open ? open.key : ''
-    if (!k) {
-      if (screenKey !== '') { screenKey = ''; screenToken = ''; drawScreen(null) }
+    if (!open) {
+      // Fermeture automatique (2 min) : on l'écrit à l'écran. Arrêt par l'admin : écran vide.
+      const last = cats.filter((c) => c.opened_at).sort((x, y) => (x.opened_at < y.opened_at ? 1 : -1))[0]
+      const state = last && last.status === 'clos' && last.auto_closed ? 'closed:' + last.key : ''
+      if (screenKey !== state) { screenKey = state; screenToken = ''; drawScreen(state ? last : null, '', !!state) }
       return
     }
-    // Un nouveau code QR dès que le précédent a été scanné (ou après 45 s)
-    let fresh = k !== screenKey || !screenToken || Date.now() - screenTokenAt > 45000
+    const { data: left } = await sb.rpc('seconds_left', { p_category: open.key })
+    screenEnd = Date.now() + (left || 0) * 1000
+    // Un nouveau code QR dès que le précédent a été scanné (ou après 15 s)
+    let fresh = open.key !== screenKey || !screenToken || Date.now() - screenTokenAt > 15000
     if (!fresh) {
       const { data } = await sb.rpc('ticket_status', { p_token: screenToken })
       fresh = data !== 'free'
     }
     if (fresh) {
-      const { data: t, error } = await sb.rpc('new_ticket', { p_category: k })
+      const { data: t, error } = await sb.rpc('new_ticket', { p_category: open.key })
       if (error || !t) return
-      screenKey = k; screenToken = t; screenTokenAt = Date.now()
+      screenKey = open.key; screenToken = t; screenTokenAt = Date.now()
       drawScreen(open, t)
     }
   } catch (e) {
@@ -2663,6 +2689,8 @@ function startScreen() {
   drawScreen(null)
   refreshScreen()
   timer = setInterval(refreshScreen, 2000)
+  clearInterval(timer2)
+  timer2 = setInterval(tickScreen, 500)
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -2704,9 +2732,11 @@ async function showVote(key, token) {
   try {
     const { data: r, error } = await sb.rpc('claim_ticket', { p_token: currentToken, p_device: deviceId() })
     if (error) throw error
+    if (typeof r === 'string' && r.startsWith('ok:')) startCountdown(parseInt(r.slice(3), 10) || 120, cat.title)
+    if (r === 'closed') return message(cat.title, ['Les votes sont clos', 'Merci à tous pour votre participation.'])
     if (r === 'used') return message(cat.title, ['Ton vote est déjà enregistré', 'Merci pour ta participation !'])
     if (r === 'taken') return message(cat.title, ['Ce lien est déjà utilisé', 'Chaque code QR ne sert qu\'à la personne qui l\'a scanné. Scanne le code affiché dans la salle.'])
-    if (r !== 'ok') return message(cat.title, ['Ce lien a expiré', 'Scanne de nouveau le code QR affiché dans la salle.'])
+    if (!String(r).startsWith('ok')) return message(cat.title, ['Ce lien a expiré', 'Scanne de nouveau le code QR affiché dans la salle.'])
   } catch (e) {
     return message('Vote', ['Connexion impossible', 'Vérifie ton réseau et réessaie.'], 'SPLENDEUR AWARDS 2026', true)
   }
@@ -2714,7 +2744,7 @@ async function showVote(key, token) {
 }
 
 const ERRORS = {
-  closed: 'Le vote vient de se fermer pour cette catégorie.',
+  closed: 'Les votes sont clos pour cette catégorie.',
   duplicate: 'Ce numéro a déjà voté dans cette catégorie.',
   bad_phone: 'Entre ton numéro à 10 chiffres, par exemple 07 01 02 03 04.',
   bad_name: 'Écris le nom de la personne (3 lettres minimum).',
@@ -2729,6 +2759,29 @@ async function sendVote(key, phone, nominee, name) {
   const { data, error } = await sb.rpc('cast_vote', { p_category: key, p_phone: phone, p_nominee: nominee || null, p_name: name || null, p_token: currentToken, p_device: deviceId() })
   if (error) throw error
   return data
+}
+
+/* Minuteur : 2 minutes pour voter après le scan */
+let cdTimer = null
+function stopCountdown() { clearInterval(cdTimer); document.getElementById('cd')?.remove() }
+function startCountdown(secs, title) {
+  stopCountdown()
+  const end = Date.now() + secs * 1000
+  const pill = document.createElement('div')
+  pill.id = 'cd'
+  pill.setAttribute('role', 'timer')
+  document.body.appendChild(pill)
+  const tick = () => {
+    const left = Math.max(0, Math.round((end - Date.now()) / 1000))
+    pill.textContent = 'Temps restant ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
+    pill.classList.toggle('low', left <= 20)
+    if (left <= 0) {
+      stopCountdown()
+      message(title, ['Les votes sont clos', 'Le temps de vote de cette catégorie est terminé. Merci pour votre participation !'])
+    }
+  }
+  tick()
+  cdTimer = setInterval(tick, 500)
 }
 
 function renderNominees(cat, list) {
@@ -2832,6 +2885,7 @@ function renderFree(cat) {
 }
 
 function showThanks(cat, name) {
+  stopCountdown()
   app.innerHTML = `<div class="vote-page short">
       <img class="logo" src="${LOGO}" alt="Splendeur Awards 2026" />
       <div class="state">
@@ -2847,6 +2901,8 @@ function showThanks(cat, name) {
 /* ───────── Navigation ───────── */
 function route() {
   clearInterval(timer)
+  clearInterval(timer2)
+  stopCountdown()
   const m = location.hash.match(/^#\/vote\/([a-z_]+)(?:\/([a-f0-9]+))?/)
   window.scrollTo(0, 0)
   if (m) showVote(m[1], m[2])
