@@ -229,6 +229,34 @@ button { cursor: pointer; }
   .screen .scan.closed { font-size: min(4vh, 2.4rem); margin-top: 2vh; }
   .screen .scan-time { font-size: min(4.2vh, 2.6rem); margin-top: 0.5vh; }
 }
+/* Résultats : diagramme en colonnes */
+.screen.results { gap: 1.6vh; align-content: start; padding: 3vh 3vw 4vh; }
+.screen.results .logo { width: min(18vh, 200px); }
+.screen.results h1 { font-size: min(6.4vh, 3.4rem); }
+.rcols { display: flex; align-items: flex-end; justify-content: center; gap: min(1.6vw, 26px); width: min(100%, 1600px); margin-top: 1vh; }
+.rcol { flex: 1 1 0; min-width: 0; max-width: 220px; display: flex; flex-direction: column; align-items: center; gap: 0.8vh; }
+.rcrown { height: 3.4vh; font-size: min(3.2vh, 1.6rem); line-height: 1; }
+.rv { font-size: min(5vh, 2.6rem); font-weight: 800; line-height: 1; }
+.rp { font-size: min(2.4vh, 1.2rem); font-weight: 600; color: var(--muted); }
+.rbar {
+  width: 100%; border-radius: 12px 12px 3px 3px; min-height: 6px;
+  height: calc(var(--k) * min(38vh, 420px));
+  background: linear-gradient(180deg, #e0a93b, #6f4a0d);
+  transform-origin: bottom; animation: grow 0.9s cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i) * 0.08s) both;
+}
+.rcol.lead .rbar { background: linear-gradient(180deg, #fff0b8, #f4c04e 45%, #b87a12); box-shadow: 0 0 40px -6px rgba(244, 192, 78, 0.8); }
+.rcol.lead .rv { color: var(--gold-hi, #ffe08a); }
+.rph { width: min(8vh, 84px); height: min(8vh, 84px); border-radius: 50%; object-fit: cover; border: 2px solid var(--gold-line, #b8860b); background: #1a0f06; display: block; }
+.rcol.lead .rph { border-color: #f4c04e; }
+.rn { min-height: calc(min(2.3vh, 1.15rem) * 2.4); font-size: min(2.3vh, 1.15rem); font-weight: 700; text-transform: uppercase; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; text-align: center; }
+@keyframes grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@media (max-width: 700px) {
+  .screen.results .scan { font-size: .8rem; }
+  .rph { display: none; }
+  .rn { font-size: .62rem; }
+  .rv { font-size: 1.1rem; }
+  .rbar { height: calc(var(--k) * 220px); }
+}
 /* Écran large (télé, projecteur) : texte à gauche, très grand code QR à droite */
 @media (min-width: 900px) and (min-aspect-ratio: 13/10) {
   .screen.has-qr {
@@ -2623,7 +2651,7 @@ let currentToken = ''
 
 /* ───────── Accès aux données ───────── */
 async function getCategories() {
-  const { data, error } = await sb.from('categories').select('key,title,free,status,position,opened_at,auto_closed').order('position')
+  const { data, error } = await sb.from('categories').select('key,title,free,status,position,opened_at,auto_closed,show_results').order('position')
   if (error) throw error
   return data
 }
@@ -2671,6 +2699,63 @@ function drawScreen(cat, token = '', closed = false) {
   tickScreen()
 }
 
+/* ───────── Résultats affichés à l'écran (diagramme en colonnes) ───────── */
+const nameKeyV = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '')
+const titleCaseV = (s) => s.trim().toLowerCase().replace(/(^|[\s'-])([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase())
+let resSig = '', resAt = 0
+
+function drawResults(cat, raw) {
+  let rows
+  if (cat.free) {
+    const map = new Map()
+    raw.forEach((r) => {
+      const k = nameKeyV(r.label || '')
+      if (!k) return
+      const e = map.get(k) || { n: 0, spell: {} }
+      e.n += Number(r.n)
+      e.spell[r.label] = (e.spell[r.label] || 0) + Number(r.n)
+      map.set(k, e)
+    })
+    rows = [...map.values()].map((e) => ({ label: titleCaseV(Object.entries(e.spell).sort((a, b) => b[1] - a[1])[0][0]), photo: '', n: e.n }))
+  } else rows = raw.map((r) => ({ label: r.label, photo: r.photo, n: Number(r.n) }))
+  rows.sort((a, b) => b.n - a.n)
+  rows = rows.slice(0, 8)
+  const total = rows.reduce((s, r) => s + r.n, 0)
+  const max = Math.max(1, ...rows.map((r) => r.n))
+  const cols = rows
+    .map((r, i) => {
+      const src = photoSrc(r.photo)
+      const lead = i === 0 && r.n > 0
+      return `<div class="rcol${lead ? ' lead' : ''}" style="--k:${(r.n / max).toFixed(3)};--i:${i}">
+        <span class="rcrown">${lead ? '👑' : ''}</span>
+        <span class="rv">${r.n}</span>
+        <span class="rp">${total ? Math.round((r.n / total) * 100) : 0} %</span>
+        <div class="rbar"></div>
+        ${cat.free ? '' : src ? `<img class="rph" src="${src}" alt="" />` : '<span class="rph"></span>'}
+        <span class="rn">${esc(r.label)}</span>
+      </div>`
+    })
+    .join('')
+  app.innerHTML = `<div class="screen results">
+    <img class="logo" src="${LOGO}" alt="Splendeur Awards 2026" />
+    <h1 class="gold-text${isLong(cat.title) ? ' long' : ''}">${esc(cat.title)}</h1>
+    <p class="scan">RÉSULTATS · ${total} ${total > 1 ? 'VOTES' : 'VOTE'}</p>
+    <div class="rcols n${rows.length}">${cols}</div>
+  </div>`
+}
+
+async function showResultsScreen(cat) {
+  const key = 'results:' + cat.key
+  if (screenKey === key && Date.now() - resAt < 3000) return
+  const { data, error } = await sb.rpc('public_results', { p_category: cat.key })
+  if (error || !Array.isArray(data)) return
+  resAt = Date.now()
+  const sig = key + JSON.stringify(data)
+  if (sig !== resSig || screenKey !== key) { drawResults(cat, data); resSig = sig }
+  screenKey = key
+  screenToken = ''
+}
+
 async function refreshScreen() {
   if (!sb || (location.hash && location.hash !== '#/')) return
   try {
@@ -2678,6 +2763,9 @@ async function refreshScreen() {
     const cats = await getCategories()
     const open = cats.find((c) => c.status === 'ouvert')
     if (!open) {
+      const rc = cats.find((c) => c.show_results)
+      if (rc) return showResultsScreen(rc)
+      resSig = ''
       // Fermeture automatique (2 min) : on l'écrit à l'écran. Arrêt par l'admin : écran vide.
       const last = cats.filter((c) => c.opened_at).sort((x, y) => (x.opened_at < y.opened_at ? 1 : -1))[0]
       const state = last && last.status === 'clos' && last.auto_closed ? 'closed:' + last.key : ''
