@@ -280,11 +280,23 @@ button { cursor: pointer; }
 .rn { min-height: calc(min(2.3vh, 1.15rem) * 2.4); font-size: min(2.3vh, 1.15rem); font-weight: 700; text-transform: uppercase; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; text-align: center; }
 @keyframes grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 @media (max-width: 700px) {
-  .screen.results .scan { font-size: .8rem; }
+  .screen.results { padding: 3vh 4vw 4vh; overflow-x: hidden; }
+  .screen.results .logo { width: 34vw; max-width: 150px; }
+  .screen.results h1, .screen.winner h1 { font-size: clamp(1.4rem, 7.4vw, 2.2rem); line-height: 1.1; }
+  .screen.results h1.long, .screen.winner h1.long { font-size: clamp(1.25rem, 6.2vw, 1.9rem); }
+  .screen.results .scan { font-size: .78rem; }
+  .rcols { gap: 1.6vw; margin-top: 2vh; }
+  .rv { font-size: 1.25rem; }
+  .rp { font-size: .7rem; }
+  .rn { font-size: .62rem; min-height: 2.6em; }
+  .rbar { height: calc(var(--k) * 24vh); min-height: 5px; }
   .rph { display: none; }
-  .rn { font-size: .62rem; }
-  .rv { font-size: 1.1rem; }
-  .rbar { height: calc(var(--k) * 220px); }
+  .rcols.n2 .rph, .rcols.n3 .rph, .rcols.n4 .rph, .rcols.n5 .rph { display: block; width: min(13vw, 56px); height: min(13vw, 56px); }
+  .rcols.n2 .rn, .rcols.n3 .rn, .rcols.n4 .rn, .rcols.n5 .rn { font-size: .72rem; }
+  .rcrown { font-size: 1.2rem; height: 1.4rem; }
+  .rcols.n6 .rn, .rcols.n7 .rn, .rcols.n8 .rn { font-size: .5rem; letter-spacing: 0; word-break: normal; overflow-wrap: normal; hyphens: none; }
+  .rcols.n6 .rv, .rcols.n7 .rv, .rcols.n8 .rv { font-size: 1.05rem; }
+  .rcols.n6, .rcols.n7, .rcols.n8 { gap: 1vw; }
 }
 /* Écran large (télé, projecteur) : texte à gauche, très grand code QR à droite */
 @media (min-width: 900px) and (min-aspect-ratio: 13/10) {
