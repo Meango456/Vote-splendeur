@@ -3132,7 +3132,7 @@ function route() {
   clearInterval(timer)
   clearInterval(timer2)
   stopCountdown()
-  const m = location.hash.match(/^#\/vote\/([a-z_]+)(?:\/([a-f0-9]+))?/)
+  const m = location.hash.match(/^#\/vote\/([a-z_]+)(?:\/([a-z0-9_.]+))?/)
   window.scrollTo(0, 0)
   if (m) showVote(m[1], m[2])
   else startScreen()
